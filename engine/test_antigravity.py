@@ -236,28 +236,36 @@ def main():
         assert groups["gemini"]["secondary"]["used_percent"] == 50
         assert groups["third_party"]["primary"]["window_minutes"] == 300
 
-        # One host returns an all-unused placeholder, another the real usage: real usage wins.
-        def host_payload(remaining):
+        # AICode (GET, nested quotaSummary, refreshWindowLabel) has the real usage, the old
+        # hosts an all-unused placeholder or an error: real usage wins.
+        def host_payload(remaining, window_key="window"):
             return {"groups": [{"displayName": "Gemini Models", "buckets": [
-                {"bucketId": "gemini-weekly", "window": "weekly", "remainingFraction": remaining},
-                {"bucketId": "gemini-5h", "window": "5h", "remainingFraction": remaining},
+                {"bucketId": "w", window_key: "weekly", "remainingFraction": remaining},
+                {"bucketId": "f", window_key: "5h", "remainingFraction": remaining},
             ]}]}
-        payloads = iter([host_payload(1), host_payload(0.8), OSError("down")])
+        payloads = iter([
+            {"quotaSummary": host_payload(0.8, "refreshWindowLabel")},
+            host_payload(1), OSError("down"), host_payload(1),
+        ])
+        methods = []
 
-        def fake_post(url, *args):
+        def fake_request(url, token, body, ua):
             if url in antigravity_quota.PROJECT_ENDPOINTS:
                 return {"cloudaicompanionProject": "p"}
+            methods.append("GET" if body is None else "POST")
             item = next(payloads)
             if isinstance(item, Exception):
                 raise item
             return item
-        original_post = antigravity_quota._post_json
-        antigravity_quota._post_json = fake_post
+        original_request = antigravity_quota._request_json
+        antigravity_quota._request_json = fake_request
         try:
             merged, _ = antigravity_quota._fetch_quota_with_token("t", "ua")
         finally:
-            antigravity_quota._post_json = original_post
+            antigravity_quota._request_json = original_request
+        assert methods == ["GET", "POST", "POST", "POST"]
         assert merged["gemini"]["primary"]["used_percent"] == 20
+        assert merged["gemini"]["primary"]["window_minutes"] == 300
         assert merged["gemini"]["secondary"]["used_percent"] == 20
         assert merged["third_party"]["ok"] is False
 
