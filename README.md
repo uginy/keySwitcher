@@ -121,8 +121,19 @@ To cleanly remove the application and runtime metadata:
        └──► Google Antigravity
                ├─► CLI:    macOS Keychain / Windows Credential Manager (service=gemini)
                ├─► IDE:    state.vscdb (Application Support on macOS, %APPDATA% on Windows)
-               └─► API:    cloudcode-pa.googleapis.com (loadCodeAssist)
+               └─► API:    cloudcode-pa.googleapis.com (loadCodeAssist, retrieveUserQuotaSummary)
 ```
+
+### How Antigravity quota is read
+
+- The engine calls `retrieveUserQuotaSummary` on the production and daily `cloudcode-pa` hosts and keeps the highest usage per window. The hosts sometimes disagree, and one may return an unused placeholder.
+- Requests use the `antigravity/hub/<installed version>` user agent. The quota API returns the Gemini group only to that client (the Antigravity 2.38+ app); with any other user agent you get Claude / GPT only.
+- Accounts added through KeySwitcher's own login request the same OAuth scopes as the official app, `aicode` included.
+
+**Troubleshooting "no data"**
+
+- *Gemini: no data* on every account: the installed Antigravity version or the API changed again. Compare with `python3 engine/antigravity.py status` and the app's *View Usage* panel.
+- *No data* on one account only: Google may want that account verified ("Verify your account to continue"). Sign in to it in Antigravity, finish the check, then re-add the account in KeySwitcher with **+**.
 
 ---
 
