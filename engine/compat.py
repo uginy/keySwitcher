@@ -99,7 +99,8 @@ def antigravity_version():
 
 
 def antigravity_user_agent(version=None):
-    return "antigravity/%s %s" % (version or antigravity_version(), USER_AGENT_PLATFORM)
+    # The quota API returns the Gemini group only to the "hub" subclient (Antigravity 2.38+ app).
+    return "antigravity/hub/%s %s" % (version or antigravity_version(), USER_AGENT_PLATFORM)
 
 
 def codex_log_dir():

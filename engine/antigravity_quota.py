@@ -16,10 +16,8 @@ PROJECT_ENDPOINTS = (
     "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
     "https://daily-cloudcode-pa.sandbox.googleapis.com/v1internal:loadCodeAssist",
 )
-# Antigravity 2.38 reads quota from AICode (GET, summary under "quotaSummary"); the older
-# summary hosts now drop the Gemini group. Hosts disagree and flip over time, so we query
-# all of them and keep the highest usage per window.
-AICODE_QUOTA_ENDPOINT = "https://aicode.googleapis.com/v1alpha:fetchQuotaStatus"
+# Hosts disagree and flip over time: production has returned an all-unused placeholder,
+# daily has dropped the Gemini group. We query all and keep the highest usage per window.
 QUOTA_ENDPOINTS = (
     "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
     "https://daily-cloudcode-pa.sandbox.googleapis.com/v1internal:retrieveUserQuotaSummary",
@@ -226,17 +224,16 @@ def refresh_access_token(refresh_token, user_agent):
     raise RuntimeError("Official Antigravity OAuth client was not found")
 
 
-def _request_json(url, access_token, body, user_agent):
-    # body None sends a GET, anything else a JSON POST.
+def _post_json(url, access_token, body, user_agent):
     request = urllib.request.Request(
         url,
-        data=None if body is None else json.dumps(body).encode(),
+        data=json.dumps(body).encode(),
         headers={
             "Authorization": "Bearer " + access_token,
             "Content-Type": "application/json",
             "User-Agent": user_agent,
         },
-        method="GET" if body is None else "POST",
+        method="POST",
     )
     with urllib.request.urlopen(request, timeout=10) as response:
         return json.loads(response.read().decode())
@@ -272,7 +269,7 @@ def _load_code_assist(access_token, user_agent):
     body = {"metadata": {"ideType": "ANTIGRAVITY"}}
     for endpoint in PROJECT_ENDPOINTS:
         try:
-            payload = _request_json(endpoint, access_token, body, user_agent)
+            payload = _post_json(endpoint, access_token, body, user_agent)
             project = payload.get("cloudaicompanionProject")
             plan = extract_plan(payload)
             return project, plan
@@ -335,7 +332,7 @@ def _window_minutes(bucket):
             except (ValueError, TypeError):
                 pass
 
-    window = str(bucket.get("window") or bucket.get("refreshWindowLabel") or "").lower()
+    window = str(bucket.get("window", "")).lower()
     bucket_id = str(bucket.get("bucketId", "") or bucket.get("id", "")).lower()
     display_name = str(bucket.get("displayName", "") or bucket.get("name", "") or bucket.get("label", "")).lower()
 
@@ -419,11 +416,9 @@ def _fetch_quota_with_token(access_token, user_agent):
     body = {"project": project} if project else {}
     groups = []
     last_error = None
-    sources = [(AICODE_QUOTA_ENDPOINT, None)] + [(endpoint, body) for endpoint in QUOTA_ENDPOINTS]
-    for endpoint, request_body in sources:
+    for endpoint in QUOTA_ENDPOINTS:
         try:
-            payload = _request_json(endpoint, access_token, request_body, user_agent)
-            groups += (payload.get("quotaSummary") or payload).get("groups") or []
+            groups += _post_json(endpoint, access_token, body, user_agent).get("groups") or []
         except (OSError, ValueError, urllib.error.HTTPError) as exc:
             last_error = exc
     try:

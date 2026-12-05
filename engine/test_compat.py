@@ -20,6 +20,7 @@ def test_paths_are_absolute():
     assert compat.keyswitcher_support_dir().is_absolute()
     assert compat.antigravity_ide_db().is_absolute()
     assert compat.codex_log_dir().is_absolute()
+    assert compat.antigravity_user_agent("9.9.9").startswith("antigravity/hub/9.9.9 ")
     if compat.IS_WIN:
         assert "Antigravity" in str(compat.antigravity_ide_db())
         assert "Codex" in str(compat.codex_log_dir())

@@ -79,7 +79,7 @@ IDE_OAUTH_SCOPES = (
     "https://www.googleapis.com/auth/userinfo.profile",
     "https://www.googleapis.com/auth/cclog",
     "https://www.googleapis.com/auth/experimentsandconfigs",
-    # Antigravity 2.38+ reads quota (and routes accounts) through AICode, which needs this scope.
+    # Requested by the official Antigravity 2.38+ client; keep our grant the same as the app's.
     "https://www.googleapis.com/auth/aicode",
 )
 
