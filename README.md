@@ -29,6 +29,7 @@
   - **Codex**: 5-hour window (`clock`) and weekly window (`calendar`).
   - **Antigravity**: Independent breakdowns for **Gemini** (`sparkle`) and **Claude / GPT** (`bolt`) quotas.
   - **Interactive Drag-and-Drop Customizer**: Dedicated settings window to reorder, add, or remove menu bar slots with granular control over **OpenAI Codex**, **Antigravity CLI (Gemini)**, **Antigravity CLI (Claude / GPT)**, **Antigravity IDE (Gemini)**, and **Antigravity IDE (Claude / GPT)**.
+  - Antigravity can be hidden from both the menu bar and the popover with **Show Antigravity** in the settings menu.
 
 - **Unified Dual Dashboard with Dynamic Multi-Display Sizing**:
   - Compact side-by-side view showing both Codex and Antigravity accounts simultaneously without tab toggling.
@@ -117,7 +118,7 @@ To cleanly remove the application and runtime metadata:
        ├──► OpenAI Codex
        │       ├─► Slots:  ~/.codex/accounts/auth_*.json
        │       ├─► Active: ~/.codex/auth.json
-       │       └─► API:    chatgpt.com/backend-api/wham/usage
+       │       └─► API:    chatgpt.com/backend-api/wham/usage, wham/rate-limit-reset-credits/consume
        │
        └──► Google Antigravity
                ├─► CLI:    macOS Keychain / Windows Credential Manager (service=gemini)
