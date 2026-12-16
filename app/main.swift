@@ -85,6 +85,7 @@ struct ConfigResponse: Codable, Sendable {
 struct ConfigData: Codable, Sendable {
     var autoswitch_enabled: Bool?
     var notifications: Bool?
+    var show_antigravity: Bool?
     var tray_display: String?
     var antigravity_tray_target: String?
     var antigravity_tray_models: String?
@@ -376,6 +377,7 @@ final class AppState: ObservableObject {
     @Published var maxAvailableHeight: CGFloat = 700
 
     var notificationsEnabled: Bool { config?.notifications ?? true }
+    var showAntigravity: Bool { config?.show_antigravity ?? true }
     var trayDisplay: TrayDisplay { TrayDisplay(rawValue: config?.tray_display ?? "") ?? .both }
     var antigravityTrayTarget: AntigravityTrayTarget {
         AntigravityTrayTarget(rawValue: config?.antigravity_tray_target ?? "") ?? .both
@@ -594,6 +596,21 @@ final class StatusController {
     func setTrayDisplay(_ display: TrayDisplay) {
         state.config?.tray_display = display.rawValue
         engine.run(["config", "set", "tray_display", display.rawValue], as: ConfigResponse.self) { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .success(let response) where response.ok == true:
+                self.applyConfig(response.config)
+            case .success(let response):
+                self.state.lastErrorText = response.error ?? L10n.operationFailed
+            case .failure(let error):
+                self.state.lastErrorText = error.displayText
+            }
+        }
+    }
+
+    func setShowAntigravity(_ show: Bool) {
+        state.config?.show_antigravity = show
+        engine.run(["config", "set", "show_antigravity", String(show)], as: ConfigResponse.self) { [weak self] result in
             guard let self = self else { return }
             switch result {
             case .success(let response) where response.ok == true:
@@ -1402,12 +1419,19 @@ struct TrayCustomizationModal: View {
     @State private var dropTargetEdge: VerticalEdge? = nil
     @State private var slotFrames: [String: CGRect] = [:]
 
+    // Unfiltered: every edit saves this list back, so hidden Antigravity slots must stay in it.
     private var activeSlots: [TraySlotItem] {
         state.traySlots
     }
 
+    private var visibleSlots: [TraySlotItem] {
+        activeSlots.filter { state.showAntigravity || $0 == .codex }
+    }
+
     private var availableSlots: [TraySlotItem] {
-        TraySlotItem.allCases.filter { !activeSlots.contains($0) }
+        TraySlotItem.allCases.filter {
+            !activeSlots.contains($0) && (state.showAntigravity || $0 == .codex)
+        }
     }
 
     var body: some View {
@@ -1441,13 +1465,13 @@ struct TrayCustomizationModal: View {
                     Text(L10n.activeTraySlots)
                         .font(.subheadline)
                         .fontWeight(.semibold)
-                    Text("(\(activeSlots.count))")
+                    Text("(\(visibleSlots.count))")
                         .font(.caption)
                         .foregroundColor(.secondary)
                     Spacer()
                 }
 
-                if activeSlots.isEmpty {
+                if visibleSlots.isEmpty {
                     Text(L10n.emptyTrayHint)
                         .font(.caption)
                         .foregroundColor(.secondary)
@@ -1507,7 +1531,7 @@ struct TrayCustomizationModal: View {
 
     private var activeSlotsList: some View {
         VStack(spacing: 6) {
-            ForEach(activeSlots) { slot in
+            ForEach(visibleSlots) { slot in
                 activeSlotRow(slot)
                     .background {
                         GeometryReader { geometry in
@@ -1605,8 +1629,8 @@ struct TrayCustomizationModal: View {
                         .font(.system(size: 10, weight: .semibold))
                 }
                 .buttonStyle(.plain)
-                .disabled(activeSlots.first == slot)
-                .opacity(activeSlots.first == slot ? 0.3 : 1)
+                .disabled(visibleSlots.first == slot)
+                .opacity(visibleSlots.first == slot ? 0.3 : 1)
 
                 Button {
                     moveSlot(slot, by: 1)
@@ -1615,8 +1639,8 @@ struct TrayCustomizationModal: View {
                         .font(.system(size: 10, weight: .semibold))
                 }
                 .buttonStyle(.plain)
-                .disabled(activeSlots.last == slot)
-                .opacity(activeSlots.last == slot ? 0.3 : 1)
+                .disabled(visibleSlots.last == slot)
+                .opacity(visibleSlots.last == slot ? 0.3 : 1)
             }
             .padding(.trailing, 4)
 
@@ -1868,9 +1892,11 @@ struct PanelView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     codexPanel
 
-                    Divider()
+                    if state.showAntigravity {
+                        Divider()
 
-                    AntigravityPanelView(controller: antigravityController)
+                        AntigravityPanelView(controller: antigravityController)
+                    }
                 }
                 .padding(12)
             }
@@ -1920,6 +1946,16 @@ struct PanelView: View {
                         set: { controller.setLoginItem($0) }
                     )) {
                         Text(L10n.launchAtLogin)
+                    }
+
+                    Toggle(isOn: Binding(
+                        get: { state.showAntigravity },
+                        set: {
+                            controller.setShowAntigravity($0)
+                            if $0 { antigravityController.refresh(silent: true) }
+                        }
+                    )) {
+                        Text(L10n.showAntigravity)
                     }
 
                     Menu {
@@ -2415,7 +2451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, @pr
             ))
         }
 
-        let slots = state.traySlots
+        let slots = state.traySlots.filter { state.showAntigravity || $0 == .codex }
 
         for (index, slot) in slots.enumerated() {
             if index > 0 {
@@ -2699,7 +2735,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, @pr
         guard let button = statusItem?.button else { return }
         updateMaxAvailableHeight(for: button)
         controller?.refreshIfNeeded(minInterval: 15, silent: true)
-        antigravityController.refreshIfNeeded(minInterval: 15, silent: true)
+        if state.showAntigravity {
+            antigravityController.refreshIfNeeded(minInterval: 15, silent: true)
+        }
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         NSApp.activate(ignoringOtherApps: true)
@@ -2770,7 +2808,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, @pr
                 if self.popover.isShown || self.hiddenPollCount % 2 == 1 {
                     self.hiddenPollCount = 0
                     self.controller?.refreshStatus(silent: true)
-                    self.antigravityController.refresh(silent: true)
+                    if self.state.showAntigravity {
+                        self.antigravityController.refresh(silent: true)
+                    }
                 } else {
                     self.hiddenPollCount += 1
                 }

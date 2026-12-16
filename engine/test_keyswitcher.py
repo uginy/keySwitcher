@@ -5,6 +5,16 @@ import keyswitcher
 
 
 def test_tray_display_config():
+    assert keyswitcher.DEFAULT_CONFIG["show_antigravity"] is True
+    assert keyswitcher._coerce_config_value("show_antigravity", "false") is False
+    assert keyswitcher._coerce_config_value("show_antigravity", "true") is True
+    try:
+        keyswitcher._coerce_config_value("show_antigravity", "maybe")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid show_antigravity should be rejected")
+
     assert keyswitcher.DEFAULT_CONFIG["tray_display"] == "both"
     assert keyswitcher._coerce_config_value("tray_display", "Codex") == "codex"
     try:

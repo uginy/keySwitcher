@@ -85,6 +85,7 @@ public enum L10n {
     public static var refresh: String { isRu ? "Обновить" : "Refresh" }
     public static var settings: String { isRu ? "Настройки приложения" : "App settings" }
     public static var launchAtLogin: String { isRu ? "Запускать при входе" : "Launch at login" }
+    public static var showAntigravity: String { isRu ? "Показывать Antigravity" : "Show Antigravity" }
     public static var languageMenu: String { isRu ? "Язык" : "Language" }
     public static var customizeTrayMenu: String { isRu ? "Настройка строки меню…" : "Customize menu bar…" }
     public static var trayModalTitle: String { isRu ? "Настройка строки меню" : "Menu Bar Customization" }

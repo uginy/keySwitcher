@@ -74,6 +74,7 @@ RELOGIN_TIMEOUT = 300  # seconds to allow for the interactive browser login
 DEFAULT_CONFIG = {
     "autoswitch_enabled": False,  # opt-in: ON drives the silent reactive daemon
     "notifications": True,
+    "show_antigravity": True,
     "tray_display": "both",
     "antigravity_tray_target": "both",
     "antigravity_tray_models": "both",
@@ -934,7 +935,7 @@ def cmd_autoswitch_check(_args):
 
 
 def _coerce_config_value(key, value):
-    if key in ("autoswitch_enabled", "notifications"):
+    if key in ("autoswitch_enabled", "notifications", "show_antigravity"):
         lowered = value.strip().lower()
         if lowered in ("true", "1", "yes", "on"):
             return True
