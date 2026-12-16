@@ -53,7 +53,21 @@ struct UsageInfo: Codable, Sendable {
     var primary: UsageWindow?
     var secondary: UsageWindow?
     var credits_balance: Double?
+    var resets_available: Int?
+    var resets_applicable: Int?
     var error: String?
+}
+
+struct UseResetResponse: Codable, Sendable {
+    var ok: Bool?
+    var code: String?
+    var error: String?
+}
+
+struct ResetNotice {
+    let slot: Int
+    let text: String
+    let isError: Bool
 }
 
 struct UsageWindow: Codable, Sendable {
@@ -370,6 +384,8 @@ final class AppState: ObservableObject {
     @Published var switchingSlot: Int?
     @Published var reloginingSlot: Int?
     @Published var deletingSlot: Int?
+    @Published var resettingSlot: Int?
+    @Published var resetNotice: ResetNotice?
     @Published var isAdding = false
     @Published var autoswitchEnabled = false   // opt-in; ON drives the reactive daemon
     @Published var daemonRunning = false        // tracked internally; ON mirrors autoswitch
@@ -542,6 +558,33 @@ final class StatusController {
                 } else {
                     self.state.lastErrorText = response.error ?? L10n.failedToSwitch
                 }
+            }
+            self.refreshStatus()
+        }
+    }
+
+    // MARK: Rate-limit resets
+
+    func useReset(slot: Int) {
+        guard !state.isSwitching, state.resettingSlot == nil else { return }
+        state.isSwitching = true
+        state.resettingSlot = slot
+        state.resetNotice = nil
+        engine.run(["use-reset", String(slot)], as: UseResetResponse.self) { [weak self] result in
+            guard let self = self else { return }
+            self.state.isSwitching = false
+            self.state.resettingSlot = nil
+            switch result {
+            case .failure(let error):
+                self.state.engineMissing = error.isEngineMissing
+                let text = error.isTimedOut ? L10n.resetResult(code: nil, error: "network") : error.displayText
+                self.state.resetNotice = ResetNotice(slot: slot, text: text, isError: true)
+            case .success(let response):
+                self.state.resetNotice = ResetNotice(
+                    slot: slot,
+                    text: L10n.resetResult(code: response.code, error: response.error),
+                    isError: response.ok != true
+                )
             }
             self.refreshStatus()
         }
@@ -1125,9 +1168,12 @@ struct AccountCardView: View {
     let account: AccountInfo
     let isSwitchingThis: Bool
     let isReloginingThis: Bool
+    let isResettingThis: Bool
+    let resetNotice: ResetNotice?
     let buttonsDisabled: Bool
     let onSwitchWithRestart: () -> Void
     let onRelogin: () -> Void
+    let onUseReset: () -> Void
     let onDelete: () -> Void
     let onDragChanged: (DragGesture.Value) -> Void
     let onDragEnded: () -> Void
@@ -1339,10 +1385,49 @@ struct AccountCardView: View {
                 if windows.short == nil && windows.weekly == nil {
                     noDataText
                 }
+                if let available = usage.resets_available {
+                    resetRow(available: available, applicable: usage.resets_applicable ?? available,
+                             stale: usage.stale == true)
+                }
+                if let notice = resetNotice {
+                    Text(notice.text)
+                        .font(.caption2)
+                        .foregroundColor(notice.isError ? .red : .green)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         } else {
             errorRow
         }
+    }
+
+    private func resetRow(available: Int, applicable: Int, stale: Bool) -> some View {
+        HStack(spacing: 6) {
+            Group {
+                Image(systemName: "arrow.counterclockwise")
+                Text(L10n.resetsCount(available))
+                    .monospacedDigit()
+            }
+            .font(.caption)
+            .foregroundColor(available > 0 ? .primary : .secondary)
+            if available > 0 && applicable == 0 && !stale {
+                Text(L10n.resetNotNeeded)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if isResettingThis {
+                ProgressView().controlSize(.small)
+            } else if available > 0 {
+                Button(L10n.useReset, action: onUseReset)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(buttonsDisabled || stale || applicable == 0)
+                    .nonFocusable()
+            }
+        }
+        .frame(minHeight: 20)
     }
 
     @ViewBuilder
@@ -1861,6 +1946,7 @@ struct PanelView: View {
     @State private var isAddHovered = false
     @State private var isRefreshHovered = false
     @State private var slotToDelete: AccountInfo? = nil
+    @State private var slotToReset: AccountInfo? = nil
     @State private var accountOrder: [Int] = {
         (UserDefaults.standard.array(forKey: "accountOrder") ?? []).compactMap {
             ($0 as? NSNumber)?.intValue
@@ -2021,6 +2107,28 @@ struct PanelView: View {
                     .lineLimit(2)
             }
         }
+        // On a different view than the delete alert: stacked alerts on one view shadow each other.
+        .alert(L10n.useResetTitle, isPresented: Binding(
+            get: { slotToReset != nil },
+            set: { if !$0 { slotToReset = nil } }
+        )) {
+            if let account = slotToReset {
+                Button(L10n.useReset) {
+                    controller.useReset(slot: account.slot)
+                    slotToReset = nil
+                }
+                Button(L10n.cancel, role: .cancel) {
+                    slotToReset = nil
+                }
+            }
+        } message: {
+            if let account = slotToReset {
+                Text(L10n.useResetMessage(
+                    email: account.email ?? (LanguageManager.shared.isRussian ? "слот \(account.slot)" : "slot \(account.slot)"),
+                    available: account.usage?.resets_available ?? 0
+                ))
+            }
+        }
     }
 
     // MARK: Header
@@ -2121,9 +2229,12 @@ struct PanelView: View {
                     account: account,
                     isSwitchingThis: state.switchingSlot == account.slot,
                     isReloginingThis: state.reloginingSlot == account.slot,
+                    isResettingThis: state.resettingSlot == account.slot,
+                    resetNotice: state.resetNotice?.slot == account.slot ? state.resetNotice : nil,
                     buttonsDisabled: state.isSwitching,
                     onSwitchWithRestart: { controller.switchTo(slot: account.slot, restartCodex: true) },
                     onRelogin: { controller.reloginSlot(slot: account.slot) },
+                    onUseReset: { slotToReset = account },
                     onDelete: { slotToDelete = account },
                     onDragChanged: { updateDrag($0, slot: account.slot, accounts: accounts) },
                     onDragEnded: { finishDrag(slot: account.slot, accounts: accounts) }
@@ -2175,6 +2286,7 @@ struct PanelView: View {
     private func refreshStatus() {
         guard !refreshDisabled else { return }
         refreshCooldown = true
+        state.resetNotice = nil
         controller.refreshStatus(silent: false)
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
             refreshCooldown = false

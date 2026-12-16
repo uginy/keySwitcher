@@ -1,6 +1,13 @@
 #!/usr/bin/env python3
 """Small engine self-checks; run with /usr/bin/python3 engine/test_keyswitcher.py."""
 
+import io
+import json
+import tempfile
+import time
+from pathlib import Path
+from unittest import mock
+
 import keyswitcher
 
 
@@ -232,10 +239,150 @@ def test_run_rotate_does_not_reacquire_rotator_lock():
         keyswitcher.exclusive_lock = original_lock
 
 
+def test_usage_exposes_reset_counts():
+    def counts(raw):
+        usage = keyswitcher.normalize_usage(raw, fetched_at=1_000)
+        return usage["resets_available"], usage["resets_applicable"]
+
+    full = {"rate_limit_reset_credits": {"available_count": 2, "applicable_available_count": 1}}
+    assert counts(full) == (2, 1)
+    assert counts({"rate_limit_reset_credits": {"available_count": 0}}) == (0, None)
+    assert counts({}) == (None, None)
+    assert counts({"rate_limit_reset_credits": None}) == (None, None)
+    assert counts({"rate_limit_reset_credits": []}) == (None, None)
+    bad = {"rate_limit_reset_credits": {"available_count": "1", "applicable_available_count": -1}}
+    assert counts(bad) == (None, None)
+
+
+def _use_reset(replies, active_id="other", token="slot-token", refresh=None,
+               args=("3",), state_dir=None):
+    """Run `use-reset` against a fake server. Never touches the network or ~/.codex.
+
+    replies: one per expected POST — bytes for a 200 body, or an exception to raise.
+    Returns (results, requests), one result per reply (or one if no reply is expected).
+    """
+    requests = []
+    pending = list(replies)
+
+    def urlopen(request, **_kwargs):
+        requests.append(request)
+        reply = pending.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return io.BytesIO(reply)
+
+    def no_refresh(*_args):
+        raise AssertionError("this slot must not be refreshed")
+
+    slot = {"slot": 3, "path": Path("auth_3.json"), "account_id": "acct",
+            "tokens": {"access_token": token, "account_id": "acct"}}
+    with tempfile.TemporaryDirectory() as tmp, \
+            mock.patch.object(keyswitcher, "STATE_FILE", Path(state_dir or tmp) / "state.json"), \
+            mock.patch.object(keyswitcher, "LOCK_FILE", Path(tmp) / ".lock"), \
+            mock.patch.object(keyswitcher, "discover_slots", lambda: [slot]), \
+            mock.patch.object(keyswitcher, "load_config", lambda: {}), \
+            mock.patch.object(keyswitcher, "read_active_tokens",
+                              lambda: {"access_token": "auth-json-token", "account_id": active_id}), \
+            mock.patch.object(keyswitcher, "refresh_slot_tokens", refresh or no_refresh), \
+            mock.patch("urllib.request.urlopen", urlopen):
+        results = [keyswitcher.main(["ks", "use-reset", *args])
+                   for _ in range(max(1, len(replies)))]
+    assert not pending
+    return results, requests
+
+
+def _http_error(code):
+    return keyswitcher.urllib.error.HTTPError(
+        "https://example.invalid", code, "secret reason", {}, io.BytesIO(b"secret body"))
+
+
+def _request_id(request):
+    return json.loads(request.data)["redeem_request_id"]
+
+
+def test_use_reset_sends_one_consume_request():
+    [result], [request] = _use_reset([b'{"code": "reset", "windows_reset": 2}'])
+    assert result == {"ok": True, "slot": 3, "code": "reset", "error": None}
+    assert request.full_url == \
+        "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume"
+    assert request.get_method() == "POST"
+    assert request.get_header("Authorization") == "Bearer slot-token"
+    assert request.get_header("Chatgpt-account-id") == "acct"
+    body = json.loads(request.data)
+    assert list(body) == ["redeem_request_id"] and len(body["redeem_request_id"]) == 36
+
+
+def test_use_reset_server_answers():
+    for code, ok in (("already_redeemed", True), ("nothing_to_reset", False), ("no_credit", False)):
+        [result], _ = _use_reset([json.dumps({"code": code}).encode()])
+        assert result == {"ok": ok, "slot": 3, "code": code, "error": None}, code
+    for body in (b'{"code": "something_new"}', b"{}", b"[]", b"<html>", b""):
+        [result], _ = _use_reset([body])
+        assert result == {"ok": False, "slot": 3, "code": None, "error": "unexpected_response"}, body
+
+
+def test_use_reset_errors_do_not_leak_details():
+    cases = [(_http_error(401), "auth_expired"), (_http_error(403), "auth_expired"),
+             (_http_error(500), "http_500"), (TimeoutError("secret"), "network"),
+             (keyswitcher.urllib.error.URLError("secret"), "network")]
+    for reply, error in cases:
+        [result], requests = _use_reset([reply])
+        assert result == {"ok": False, "slot": 3, "code": None, "error": error}, error
+        assert len(requests) == 1, "a spending request must never be retried automatically"
+
+
+def test_use_reset_token_choice():
+    expiring = "x." + keyswitcher.base64.urlsafe_b64encode(
+        json.dumps({"exp": int(time.time()) - 10}).encode()).decode() + ".y"
+    ok = b'{"code": "reset"}'
+    # Active account: tokens come from auth.json and are never refreshed here.
+    _, [request] = _use_reset([ok], active_id="acct", token=expiring)
+    assert request.get_header("Authorization") == "Bearer auth-json-token"
+    # Inactive with an expiring token: refreshed first.
+    _, [request] = _use_reset([ok], token=expiring,
+                              refresh=lambda *_a: {"tokens": {"access_token": "fresh"}})
+    assert request.get_header("Authorization") == "Bearer fresh"
+
+    def broken(*_args):
+        raise RuntimeError("secret")
+
+    [result], requests = _use_reset([], token=expiring, refresh=broken)
+    assert result == {"ok": False, "slot": 3, "code": None, "error": "auth_expired"}
+    assert not requests
+
+
+def test_use_reset_rejects_bad_slots_without_a_request():
+    for args in ((), ("abc",), ("99",), ("../3",)):
+        [result], requests = _use_reset([], args=args)
+        assert result["ok"] is False and result["error"] and not requests, args
+
+
+def test_use_reset_keeps_request_id_until_a_definite_answer():
+    # Lost response, then a retry: same id, so the server cannot spend a second credit.
+    _, requests = _use_reset([TimeoutError(), _http_error(502), b"garbage",
+                              b'{"code": "already_redeemed"}', b'{"code": "reset"}'])
+    ids = [_request_id(r) for r in requests]
+    assert len(set(ids[:4])) == 1
+    assert ids[4] != ids[0]
+    # The id survives the process: the engine is a new process on every click.
+    with tempfile.TemporaryDirectory() as tmp:
+        _, [first] = _use_reset([TimeoutError()], state_dir=tmp)
+        _, [second] = _use_reset([b'{"code": "reset"}'], state_dir=tmp)
+    assert _request_id(first) == _request_id(second)
+
+
 if __name__ == "__main__":
     test_tray_display_config()
     test_confirmed_secondary_reset_replaces_cached_value()
     test_transient_zero_uses_second_response()
+    test_weekly_only_primary_window_is_exposed_as_secondary()
     test_transient_two_percent_uses_second_response()
     test_run_rotate_does_not_reacquire_rotator_lock()
+    test_usage_exposes_reset_counts()
+    test_use_reset_sends_one_consume_request()
+    test_use_reset_server_answers()
+    test_use_reset_errors_do_not_leak_details()
+    test_use_reset_token_choice()
+    test_use_reset_rejects_bad_slots_without_a_request()
+    test_use_reset_keeps_request_id_until_a_definite_answer()
     print("ok")

@@ -34,6 +34,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -52,6 +53,7 @@ STATE_FILE = KS_DIR / "state.json"
 LOCK_FILE = KS_DIR / ".lock"
 
 USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
+RESET_CONSUME_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume"
 TOKEN_URL = "https://auth.openai.com/oauth/token"
 USER_AGENT = "Codex/0.138.0"
 HTTP_TIMEOUT = 10  # seconds, per request
@@ -574,6 +576,14 @@ def normalize_usage(raw, fetched_at):
         balance = float((raw.get("credits") or {}).get("balance"))
     except (TypeError, ValueError):
         balance = None
+    resets = raw.get("rate_limit_reset_credits")
+    if not isinstance(resets, dict):
+        resets = {}
+
+    def count(key):
+        value = resets.get(key)
+        return value if type(value) is int and value >= 0 else None
+
     return {
         "ok": True,
         "fetched_at": fetched_at,
@@ -582,6 +592,8 @@ def normalize_usage(raw, fetched_at):
         "primary": primary,
         "secondary": secondary,
         "credits_balance": balance,
+        "resets_available": count("available_count"),
+        "resets_applicable": count("applicable_available_count"),
     }
 
 
@@ -872,6 +884,82 @@ def cmd_switch(args):
     base.update({"ok": ok, "log": log})
     if not ok:
         base["error"] = "switch verification failed: auth.json does not match target slot"
+    return base
+
+
+def _pending_reset_id(account_id, clear=False):
+    """Idempotency key for this account's next reset. It is kept until the server
+    gives a definite answer, so a retry after a lost response cannot spend a second credit."""
+    with exclusive_lock():
+        state = load_state()
+        pending = state.get("pending_resets")
+        if not isinstance(pending, dict):
+            pending = state["pending_resets"] = {}
+        if clear:
+            request_id = pending.pop(account_id, None)
+        elif account_id in pending:
+            return pending[account_id]
+        else:
+            request_id = pending[account_id] = str(uuid.uuid4())
+        save_state(state)
+        return request_id
+
+
+def cmd_use_reset(args):
+    """Spend one banked rate-limit reset of a saved account. Never retried automatically."""
+    base = {"ok": False, "slot": None, "code": None, "error": None}
+    try:
+        slot_number = int(args[0])
+    except (IndexError, ValueError):
+        base["error"] = "usage: use-reset <slot>"
+        return base
+    base["slot"] = slot_number
+
+    target = next((s for s in discover_slots() if s["slot"] == slot_number), None)
+    if target is None or not target["account_id"]:
+        base["error"] = "no such slot: %d" % slot_number
+        return base
+    account_id = target["account_id"]
+
+    tokens = read_active_tokens()
+    if tokens.get("account_id") != account_id:  # the active slot is never refreshed here
+        tokens = target["tokens"]
+        if token_expiring(tokens.get("access_token", "")):
+            try:
+                tokens = refresh_slot_tokens(target["path"], load_config()).get("tokens") or {}
+            except Exception:
+                base["error"] = "auth_expired"
+                return base
+
+    request = urllib.request.Request(
+        RESET_CONSUME_URL, method="POST",
+        data=json.dumps({"redeem_request_id": _pending_reset_id(account_id)}).encode("utf-8"),
+        headers={
+            "Authorization": "Bearer " + (tokens.get("access_token") or ""),
+            "chatgpt-account-id": account_id,
+            "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT, context=ssl_context()) as resp:
+            body = resp.read()
+    except urllib.error.HTTPError as exc:
+        base["error"] = "auth_expired" if exc.code in (401, 403) else "http_%d" % exc.code
+        return base
+    except Exception:
+        base["error"] = "network"
+        return base
+
+    try:
+        code = json.loads(body).get("code")
+    except Exception:
+        code = None
+    if code not in ("reset", "already_redeemed", "nothing_to_reset", "no_credit"):
+        base["error"] = "unexpected_response"
+        return base
+    _pending_reset_id(account_id, clear=True)
+    base.update({"ok": code in ("reset", "already_redeemed"), "code": code})
     return base
 
 
@@ -1253,6 +1341,7 @@ def cmd_antigravity(args):
 COMMANDS = {
     "status": cmd_status,
     "switch": cmd_switch,
+    "use-reset": cmd_use_reset,
     "autoswitch-check": cmd_autoswitch_check,
     "relogin": cmd_relogin,
     "add": cmd_add,
@@ -1269,7 +1358,7 @@ def main(argv):
     handler = COMMANDS.get(command)
     if handler is None:
         return {"ok": False,
-                "error": "usage: keyswitcher.py <status|switch|autoswitch-check|relogin|add|cancel-add|delete|config|antigravity> [args]"}
+                "error": "usage: keyswitcher.py <status|switch|use-reset|autoswitch-check|relogin|add|cancel-add|delete|config|antigravity> [args]"}
     return handler(argv[2:])
 
 

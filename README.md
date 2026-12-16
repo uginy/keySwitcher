@@ -36,6 +36,7 @@
   - **Content-Aware Geometry**: Stays tight and compact with few accounts, and seamlessly expands with unified vertical scrolling when managing many accounts.
   - **Ultra-Compact Cards & Fast Hover Tooltips**: Reset countdowns and timestamps (`5h: 85% • resets in 2h 50m (18:26)`) are moved into lightweight, frosted-glass tooltips that appear instantly on hover (120ms delay), saving vertical space and keeping cards ultra-clean.
   - Displays plan badges (`Plus`, `Pro`, `Ultra`) and color-coded usage progress bars.
+  - Shows each Codex account's banked rate-limit resets and lets you use one (with a confirmation) once OpenAI marks it applicable.
 
 - **Local & Privacy-Focused**:
   - Zero telemetry, zero external tracking servers.
@@ -152,6 +153,9 @@ python3 engine/keyswitcher.py switch 2
 
 # Add a new account via isolated browser login
 python3 engine/keyswitcher.py add
+
+# Use one banked rate-limit reset on slot 2 (spends it, cannot be undone)
+python3 engine/keyswitcher.py use-reset 2
 
 # Re-authenticate an expired slot without switching
 python3 engine/keyswitcher.py relogin 2

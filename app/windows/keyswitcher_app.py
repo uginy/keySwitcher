@@ -129,6 +129,18 @@ def run_engine(args, timeout=None):
     return json.loads(lines[-1])
 
 
+def reset_error(result):
+    error = result.get("code") or result.get("error") or ""
+    messages = {
+        "nothing_to_reset": L.t("Nothing to reset right now", "Сейчас сбрасывать нечего"),
+        "no_credit": L.t("No resets available", "Доступных резетов нет"),
+        "auth_expired": L.t("session expired — login required", "сессия завершена — нужен повторный вход"),
+        "network": L.t("No answer from OpenAI. You can try again — it won't use a second reset",
+                       "OpenAI не ответил. Можно попробовать ещё раз — второй резет не спишется"),
+    }
+    return messages.get(error) or L.t("Couldn't use the reset", "Не удалось применить резет") + " (%s)" % error
+
+
 def mask_email(email):
     if not email or "@" not in email:
         return email or L.t("unknown", "неизвестно")
@@ -547,6 +559,24 @@ class Dashboard(tk.Toplevel):
                              primary.get("reset_at"), usage.get("allowed") is not False).pack(fill="x")
                     UsageBar(card, L.t("Week", "Неделя"), remaining(secondary.get("used_percent")),
                              secondary.get("reset_at"), usage.get("allowed") is not False).pack(fill="x")
+                    resets = usage.get("resets_available")
+                    if resets is not None:
+                        row = tk.Frame(card, bg=card["bg"])
+                        row.pack(fill="x", pady=(2, 0))
+                        applicable = usage.get("resets_applicable")
+                        if applicable is None:
+                            applicable = resets
+                        text = L.t("Resets: %d", "Резеты: %d") % resets
+                        if resets > 0 and applicable == 0:
+                            text += L.t(" · nothing to reset right now", " · сейчас сбрасывать нечего")
+                        tk.Label(row, text=text, fg=FG if resets else FG_DIM, bg=card["bg"],
+                                 font=("Segoe UI", 8)).pack(side="left")
+                        if resets > 0:
+                            button = self._btn(row, L.t("Use reset", "Применить"),
+                                               lambda s=acc["slot"], e=email, n=resets: self.app.use_reset_codex(s, e, n))
+                            if applicable == 0 or usage.get("stale"):
+                                button.configure(state="disabled", cursor="")
+                            button.pack(side="right")
                 actions = tk.Frame(card, bg=card["bg"])
                 actions.pack(fill="x", pady=(4, 0))
                 if not active:
@@ -881,6 +911,19 @@ class App:
             self.codex = run_engine(["status"])
         self._work(job, L.t("Account switched", "Аккаунт переключён"))
 
+    def use_reset_codex(self, slot, email, available):
+        if not self._confirm(L.t("Use a reset?", "Применить резет?"),
+                             L.t("Usage limits of %s will be reset and one reset will be used up. This can't be undone. Resets available: %d." % (email, available),
+                                 "Лимиты аккаунта %s будут сброшены, а резет спишется. Отменить это нельзя. Доступно резетов: %d." % (email, available)),
+                             yes_text=L.t("Use reset", "Применить"), yes_bg=BLUE):
+            return
+        def job():
+            result = run_engine(["use-reset", str(slot)])
+            if not result.get("ok"):
+                raise RuntimeError(reset_error(result))
+            self.codex = run_engine(["status"])
+        self._work(job, L.t("Usage limits reset", "Лимиты сброшены"))
+
     def add_codex(self):
         def job():
             result = run_engine(["add"])
@@ -946,7 +989,7 @@ class App:
             self.antigravity = run_engine(["antigravity", "status"])
         self._work(job, L.t("Account removed from switcher", "Аккаунт удалён из свитчера"))
 
-    def _confirm(self, title, message):
+    def _confirm(self, title, message, yes_text=None, yes_bg=RED):
         win = tk.Toplevel(self.root)
         win.title(title)
         win.configure(bg=BG)
@@ -961,7 +1004,7 @@ class App:
             result["ok"] = True
             win.destroy()
 
-        tk.Button(row, text=L.t("Delete", "Удалить"), command=yes, bg=RED, fg="white",
+        tk.Button(row, text=yes_text or L.t("Delete", "Удалить"), command=yes, bg=yes_bg, fg="white",
                   relief="flat", padx=12, pady=4).pack(side="left", padx=6)
         tk.Button(row, text=L.t("Cancel", "Отмена"), command=win.destroy, bg=BG_CARD, fg=FG,
                   relief="flat", padx=12, pady=4).pack(side="left")

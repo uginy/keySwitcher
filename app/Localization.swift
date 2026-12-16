@@ -148,6 +148,30 @@ public enum L10n {
     public static var noData: String { isRu ? "нет данных" : "no data" }
     public static var sessionExpired: String { isRu ? "сессия завершена — нужен повторный вход" : "session expired — login required" }
 
+    // Rate-limit resets
+    public static func resetsCount(_ count: Int) -> String { isRu ? "Резеты: \(count)" : "Resets: \(count)" }
+    public static var useReset: String { isRu ? "Применить" : "Use reset" }
+    public static var resetNotNeeded: String { isRu ? "сейчас сбрасывать нечего" : "nothing to reset right now" }
+    public static var useResetTitle: String { isRu ? "Применить резет?" : "Use a reset?" }
+
+    public static func useResetMessage(email: String, available: Int) -> String {
+        isRu
+            ? "Лимиты аккаунта \(email) будут сброшены, а резет спишется. Отменить это нельзя. Доступно резетов: \(available)."
+            : "Usage limits of \(email) will be reset and one reset will be used up. This can't be undone. Resets available: \(available)."
+    }
+
+    public static func resetResult(code: String?, error: String?) -> String {
+        switch code ?? error ?? "" {
+        case "reset": return isRu ? "Лимиты сброшены" : "Usage limits reset"
+        case "already_redeemed": return isRu ? "Этот резет уже был применён" : "This reset was already used"
+        case "nothing_to_reset": return isRu ? "Сейчас сбрасывать нечего" : "Nothing to reset right now"
+        case "no_credit": return isRu ? "Доступных резетов нет" : "No resets available"
+        case "auth_expired": return sessionExpired
+        case "network": return isRu ? "OpenAI не ответил. Можно попробовать ещё раз — второй резет не спишется" : "No answer from OpenAI. You can try again — it won't use a second reset"
+        case let other: return (isRu ? "Не удалось применить резет" : "Couldn't use the reset") + (other.isEmpty ? "" : " (\(other))")
+        }
+    }
+
     // Placeholders & Loading
     public static var engineMissingTitle: String { isRu ? "Движок не найден" : "Engine not found" }
     public static var engineMissingSubtitle: String { isRu ? "Ожидается keyswitcher.py в Resources приложения" : "Expected keyswitcher.py in app Resources" }
