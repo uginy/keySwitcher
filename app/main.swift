@@ -54,7 +54,7 @@ struct UsageInfo: Codable, Sendable {
     var secondary: UsageWindow?
     var credits_balance: Double?
     var resets_available: Int?
-    var resets_applicable: Int?
+    var limits_untouched: Bool?
     var error: String?
 }
 
@@ -1386,8 +1386,7 @@ struct AccountCardView: View {
                     noDataText
                 }
                 if let available = usage.resets_available {
-                    resetRow(available: available, applicable: usage.resets_applicable ?? available,
-                             stale: usage.stale == true)
+                    resetRow(available: available, untouched: usage.limits_untouched == true)
                 }
                 if let notice = resetNotice {
                     Text(notice.text)
@@ -1401,7 +1400,7 @@ struct AccountCardView: View {
         }
     }
 
-    private func resetRow(available: Int, applicable: Int, stale: Bool) -> some View {
+    private func resetRow(available: Int, untouched: Bool) -> some View {
         HStack(spacing: 6) {
             Group {
                 Image(systemName: "arrow.counterclockwise")
@@ -1410,7 +1409,7 @@ struct AccountCardView: View {
             }
             .font(.caption)
             .foregroundColor(available > 0 ? .primary : .secondary)
-            if available > 0 && applicable == 0 && !stale {
+            if available > 0 && untouched {
                 Text(L10n.resetNotNeeded)
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -1423,7 +1422,7 @@ struct AccountCardView: View {
                 Button(L10n.useReset, action: onUseReset)
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(buttonsDisabled || stale || applicable == 0)
+                    .disabled(buttonsDisabled || untouched)
                     .nonFocusable()
             }
         }

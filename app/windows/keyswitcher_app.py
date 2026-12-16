@@ -563,18 +563,16 @@ class Dashboard(tk.Toplevel):
                     if resets is not None:
                         row = tk.Frame(card, bg=card["bg"])
                         row.pack(fill="x", pady=(2, 0))
-                        applicable = usage.get("resets_applicable")
-                        if applicable is None:
-                            applicable = resets
+                        untouched = usage.get("limits_untouched") is True
                         text = L.t("Resets: %d", "Резеты: %d") % resets
-                        if resets > 0 and applicable == 0:
-                            text += L.t(" · nothing to reset right now", " · сейчас сбрасывать нечего")
+                        if resets > 0 and untouched:
+                            text += L.t(" · limits untouched", " · лимиты не тронуты")
                         tk.Label(row, text=text, fg=FG if resets else FG_DIM, bg=card["bg"],
                                  font=("Segoe UI", 8)).pack(side="left")
                         if resets > 0:
                             button = self._btn(row, L.t("Use reset", "Применить"),
                                                lambda s=acc["slot"], e=email, n=resets: self.app.use_reset_codex(s, e, n))
-                            if applicable == 0 or usage.get("stale"):
+                            if untouched:
                                 button.configure(state="disabled", cursor="")
                             button.pack(side="right")
                 actions = tk.Frame(card, bg=card["bg"])

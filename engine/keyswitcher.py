@@ -577,13 +577,10 @@ def normalize_usage(raw, fetched_at):
     except (TypeError, ValueError):
         balance = None
     resets = raw.get("rate_limit_reset_credits")
-    if not isinstance(resets, dict):
-        resets = {}
-
-    def count(key):
-        value = resets.get(key)
-        return value if type(value) is int and value >= 0 else None
-
+    available = resets.get("available_count") if isinstance(resets, dict) else None
+    if type(available) is not int or available < 0:
+        available = None
+    windows = [window for window in (primary, secondary) if window]
     return {
         "ok": True,
         "fetched_at": fetched_at,
@@ -592,8 +589,10 @@ def normalize_usage(raw, fetched_at):
         "primary": primary,
         "secondary": secondary,
         "credits_balance": balance,
-        "resets_available": count("available_count"),
-        "resets_applicable": count("applicable_available_count"),
+        "resets_available": available,
+        # The only state in which the UI greys out "use reset". applicable_available_count
+        # is deliberately ignored: it is 0 on partly used limits.
+        "limits_untouched": bool(windows) and all(w["used_percent"] <= 0 for w in windows),
     }
 
 

@@ -239,19 +239,38 @@ def test_run_rotate_does_not_reacquire_rotator_lock():
         keyswitcher.exclusive_lock = original_lock
 
 
-def test_usage_exposes_reset_counts():
-    def counts(raw):
-        usage = keyswitcher.normalize_usage(raw, fetched_at=1_000)
-        return usage["resets_available"], usage["resets_applicable"]
+def test_usage_exposes_reset_count():
+    def count(raw):
+        return keyswitcher.normalize_usage(raw, fetched_at=1_000)["resets_available"]
 
-    full = {"rate_limit_reset_credits": {"available_count": 2, "applicable_available_count": 1}}
-    assert counts(full) == (2, 1)
-    assert counts({"rate_limit_reset_credits": {"available_count": 0}}) == (0, None)
-    assert counts({}) == (None, None)
-    assert counts({"rate_limit_reset_credits": None}) == (None, None)
-    assert counts({"rate_limit_reset_credits": []}) == (None, None)
-    bad = {"rate_limit_reset_credits": {"available_count": "1", "applicable_available_count": -1}}
-    assert counts(bad) == (None, None)
+    assert count({"rate_limit_reset_credits": {"available_count": 2}}) == 2
+    assert count({"rate_limit_reset_credits": {"available_count": 0}}) == 0
+    for value in (None, [], {}, {"available_count": "1"}, {"available_count": -1}):
+        assert count({"rate_limit_reset_credits": value}) is None, value
+    assert count({}) is None
+
+
+def test_limits_untouched_only_when_nothing_is_used():
+    def untouched(five_hours, week, applicable=0):
+        def window(used, seconds):
+            return None if used is None else {"used_percent": used, "limit_window_seconds": seconds}
+
+        raw = {
+            "rate_limit": {"primary_window": window(five_hours, 5 * 3600),
+                           "secondary_window": window(week, 7 * 86400)},
+            "rate_limit_reset_credits": {"available_count": 1,
+                                         "applicable_available_count": applicable},
+        }
+        return keyswitcher.normalize_usage(raw, fetched_at=1_000)["limits_untouched"]
+
+    assert untouched(0, 0) is True
+    assert untouched(None, 0) is True  # weekly-only plans
+    assert untouched(0, None) is True
+    assert untouched(0, 27) is False  # OpenAI says "not applicable" here; the user still decides
+    assert untouched(1, 0) is False
+    assert untouched(None, 0.4) is False
+    assert untouched(100, 93, applicable=1) is False
+    assert untouched(None, None) is False  # no data is not proof that nothing is used
 
 
 def _use_reset(replies, active_id="other", token="slot-token", refresh=None,
@@ -400,7 +419,8 @@ if __name__ == "__main__":
     test_weekly_only_primary_window_is_exposed_as_secondary()
     test_transient_two_percent_uses_second_response()
     test_run_rotate_does_not_reacquire_rotator_lock()
-    test_usage_exposes_reset_counts()
+    test_usage_exposes_reset_count()
+    test_limits_untouched_only_when_nothing_is_used()
     test_use_reset_sends_one_consume_request()
     test_use_reset_server_answers()
     test_use_reset_errors_do_not_leak_details()

@@ -151,7 +151,7 @@ public enum L10n {
     // Rate-limit resets
     public static func resetsCount(_ count: Int) -> String { isRu ? "Резеты: \(count)" : "Resets: \(count)" }
     public static var useReset: String { isRu ? "Применить" : "Use reset" }
-    public static var resetNotNeeded: String { isRu ? "сейчас сбрасывать нечего" : "nothing to reset right now" }
+    public static var resetNotNeeded: String { isRu ? "лимиты не тронуты" : "limits untouched" }
     public static var useResetTitle: String { isRu ? "Применить резет?" : "Use a reset?" }
 
     public static func useResetMessage(email: String, available: Int) -> String {
