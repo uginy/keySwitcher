@@ -371,7 +371,20 @@ def test_use_reset_keeps_request_id_until_a_definite_answer():
     assert _request_id(first) == _request_id(second)
 
 
+def test_use_reset_request_id_expires():
+    with tempfile.TemporaryDirectory() as tmp:
+        with mock.patch("time.time", lambda: 1_000_000):
+            _, [first] = _use_reset([TimeoutError()], state_dir=tmp)
+        with mock.patch("time.time", lambda: 1_000_000 + 3599):
+            _, [retry] = _use_reset([TimeoutError()], state_dir=tmp)
+        with mock.patch("time.time", lambda: 1_000_000 + 3601):
+            _, [later] = _use_reset([b'{"code": "reset"}'], state_dir=tmp)
+    assert _request_id(first) == _request_id(retry)
+    assert _request_id(later) != _request_id(first)
+
+
 if __name__ == "__main__":
+    test_use_reset_request_id_expires()
     test_tray_display_config()
     test_confirmed_secondary_reset_replaces_cached_value()
     test_transient_zero_uses_second_response()

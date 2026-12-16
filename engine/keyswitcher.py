@@ -888,19 +888,23 @@ def cmd_switch(args):
 
 
 def _pending_reset_id(account_id, clear=False):
-    """Idempotency key for this account's next reset. It is kept until the server
-    gives a definite answer, so a retry after a lost response cannot spend a second credit."""
+    """Idempotency key for this account's next reset. It is kept for an hour or until the
+    server gives a definite answer, so a retry after a lost response cannot spend a second credit."""
     with exclusive_lock():
         state = load_state()
         pending = state.get("pending_resets")
         if not isinstance(pending, dict):
             pending = state["pending_resets"] = {}
         if clear:
-            request_id = pending.pop(account_id, None)
-        elif account_id in pending:
-            return pending[account_id]
-        else:
-            request_id = pending[account_id] = str(uuid.uuid4())
+            pending.pop(account_id, None)
+            save_state(state)
+            return None
+        now = int(time.time())
+        saved = pending.get(account_id)
+        if isinstance(saved, dict) and now - saved.get("at", 0) < 3600:
+            return saved["id"]
+        request_id = str(uuid.uuid4())
+        pending[account_id] = {"id": request_id, "at": now}
         save_state(state)
         return request_id
 
