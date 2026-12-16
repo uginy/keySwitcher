@@ -383,7 +383,16 @@ def test_use_reset_request_id_expires():
     assert _request_id(later) != _request_id(first)
 
 
+def test_install_script_leaves_the_keychain_alone():
+    # It used to re-create the Antigravity token with `-A`: readable by any app, no prompt.
+    # Static check: the installer replaces /Applications, so a test cannot run it.
+    script = (Path(__file__).resolve().parent.parent / "install.sh").read_text()
+    for forbidden in ("/usr/bin/security", "generic-password", "partition-list", "gemini"):
+        assert forbidden not in script, forbidden
+
+
 if __name__ == "__main__":
+    test_install_script_leaves_the_keychain_alone()
     test_use_reset_request_id_expires()
     test_tray_display_config()
     test_confirmed_secondary_reset_replaces_cached_value()
