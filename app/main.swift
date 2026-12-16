@@ -625,9 +625,12 @@ final class StatusController {
 
     func loadConfig() {
         engine.run(["config", "get"], as: ConfigResponse.self) { [weak self] result in
+            guard let self = self else { return }
             if case .success(let response) = result {
-                self?.applyConfig(response.config)
+                self.applyConfig(response.config)
             }
+            // The menu bar waits for the config, so an unreadable one falls back to the defaults.
+            if self.state.config == nil { self.state.config = ConfigData() }
         }
     }
 
@@ -2533,10 +2536,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, @pr
                 // objectWillChange fires before mutation — hop one runloop turn.
                 DispatchQueue.main.async { self?.updateStatusItem() }
             }
-        antigravitySubscription = antigravityController.$status
+        antigravitySubscription = antigravityController.objectWillChange
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.updateStatusItem()
+                DispatchQueue.main.async { self?.updateStatusItem() }
             }
         languageSubscription = LanguageManager.shared.$language
             .receive(on: DispatchQueue.main)
@@ -2562,7 +2565,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, @pr
             ))
         }
 
-        let slots = state.traySlots.filter { state.showAntigravity || $0 == .codex }
+        // A slot appears once the config and its data (or a real error) are in: no placeholders while loading.
+        let configured = state.config != nil
+        let showCodex = state.engineMissing || state.statusFailed || (configured && state.status != nil)
+        let showAntigravity = configured && state.showAntigravity
+            && (antigravityController.status != nil || antigravityController.isError)
+        let slots = state.traySlots.filter { $0 == .codex ? showCodex : showAntigravity }
 
         for (index, slot) in slots.enumerated() {
             if index > 0 {
@@ -2612,11 +2620,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, @pr
                             attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]
                         ))
                     }
-                } else {
-                    title.append(NSAttributedString(
-                        string: "KS",
-                        attributes: [.font: font, .foregroundColor: NSColor.labelColor]
-                    ))
                 }
 
             case .agCliGemini, .agCliClaude:
