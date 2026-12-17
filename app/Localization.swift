@@ -145,6 +145,7 @@ public enum L10n {
     // Usage & Quotas
     public static var fiveHours: String { isRu ? "5 ч" : "5h" }
     public static var week: String { isRu ? "Неделя" : "Week" }
+    public static var evenPace: String { isRu ? "Ровный темп" : "Even pace" }
     public static var noData: String { isRu ? "нет данных" : "no data" }
     public static var sessionExpired: String { isRu ? "сессия завершена — нужен повторный вход" : "session expired — login required" }
 

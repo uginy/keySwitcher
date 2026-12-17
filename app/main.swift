@@ -911,6 +911,16 @@ func remainingLimitPercent(fromUsed value: Double?) -> Double {
     max(0, 100 - clampedPercent(value))
 }
 
+/// Share of the window already elapsed, in percent: where the used-bar sits if the limit is spent evenly.
+/// nil when the window length or reset time is unknown, or the reset time is already past (outdated data).
+func evenPacePercent(_ window: UsageWindow, now: Int = Int(Date().timeIntervalSince1970)) -> Double? {
+    guard let resetAt = window.reset_at, let minutes = window.window_minutes, minutes > 0 else { return nil }
+    let total = Double(minutes * 60)
+    let left = Double(resetAt - now)
+    guard left > 0, left < total else { return nil }
+    return (total - left) / total * 100
+}
+
 func shortAccountName(email: String?, slot: Int?) -> String {
     guard let email,
           let local = email.split(separator: "@", maxSplits: 1).first,
@@ -1019,12 +1029,21 @@ struct UsageBarRow: View {
         return text
     }
 
+    // Outdated usage compared with the live clock would mislead, so no marker for stale rows.
+    private var pacePercent: Double? {
+        stale ? nil : evenPacePercent(window)
+    }
+
     private var tooltipText: String {
-        let base = "\(label): \(percentText)"
+        var text = "\(label): \(percentText)"
         if !resetText.isEmpty {
-            return "\(base) • \(resetText)"
+            text += " • \(resetText)"
         }
-        return base
+        if let pace = pacePercent {
+            // Own line: one long line overflows the half-width Antigravity columns and gets clipped at the popover edge.
+            text += "\n\(L10n.evenPace): \(Int((100 - pace).rounded()))%"
+        }
+        return text
     }
 
     var body: some View {
@@ -1042,6 +1061,14 @@ struct UsageBarRow: View {
                     RoundedRectangle(cornerRadius: 4)
                         .fill(barColor)
                         .frame(width: max(0, geometry.size.width * CGFloat(usedPercent) / 100))
+                    if let pace = pacePercent {
+                        // Even-pace tick: fill past it means the limit is burning faster than the window elapses.
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(Color.primary.opacity(0.85))
+                            .overlay(RoundedRectangle(cornerRadius: 1).stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 0.5))
+                            .frame(width: 2, height: 12)
+                            .offset(x: geometry.size.width * CGFloat(pace) / 100 - 1)
+                    }
                 }
             }
             .frame(height: 8)
@@ -1076,6 +1103,7 @@ struct UsageBarRow: View {
                 Text(tooltipText)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(.primary)
+                    .multilineTextAlignment(.leading)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
@@ -1084,7 +1112,8 @@ struct UsageBarRow: View {
                             .stroke(Color.primary.opacity(0.15), lineWidth: 0.5)
                     )
                     .shadow(color: .black.opacity(0.22), radius: 5, x: 0, y: 2)
-                    .offset(y: -26)
+                    // 11pt font: 13pt per extra line keeps the tooltip's bottom edge just above the row.
+                    .offset(y: -26 - 13 * CGFloat(tooltipText.split(separator: "\n").count - 1))
                     .allowsHitTesting(false)
                     .fixedSize()
             }

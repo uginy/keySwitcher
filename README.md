@@ -37,6 +37,7 @@
   - **Content-Aware Geometry**: Stays tight and compact with few accounts, and seamlessly expands with unified vertical scrolling when managing many accounts.
   - **Ultra-Compact Cards & Fast Hover Tooltips**: Reset countdowns and timestamps (`5h: 85% • resets in 2h 50m (18:26)`) are moved into lightweight, frosted-glass tooltips that appear instantly on hover (120ms delay), saving vertical space and keeping cards ultra-clean.
   - Displays plan badges (`Plus`, `Pro`, `Ultra`) and color-coded usage progress bars.
+  - **Even-pace tick**: a thin mark on each usage bar shows how much of the window has already elapsed. Fill past the tick means the limit is burning faster than an even pace; the tooltip adds the remaining percentage at even pace.
   - Shows each Codex account's banked rate-limit resets and lets you use one, always with a confirmation. The button is disabled only while the account's limits are completely unused.
 
 - **Local & Privacy-Focused**:
