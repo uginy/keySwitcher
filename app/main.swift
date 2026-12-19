@@ -1039,9 +1039,9 @@ struct UsageBarRow: View {
         if !resetText.isEmpty {
             text += " • \(resetText)"
         }
-        if let pace = pacePercent {
+        if let pace = pacePercent, let resetAt = window.reset_at, let minutes = window.window_minutes {
             // Own line: one long line overflows the half-width Antigravity columns and gets clipped at the popover edge.
-            text += "\n\(L10n.evenPace): \(Int((100 - pace).rounded()))%"
+            text += "\n\(L10n.evenPace): \(Int((100 - pace).rounded()))% • \(L10n.paceStart(timestamp: resetAt - minutes * 60))"
         }
         return text
     }

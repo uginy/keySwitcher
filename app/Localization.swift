@@ -222,6 +222,15 @@ public enum L10n {
         return formatter.string(from: date)
     }
 
+    /// Window start the even-pace tick counts from; full date, since a week-old weekday reads like today.
+    public static func paceStart(timestamp: Int) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = isRu ? Locale(identifier: "ru_RU") : Locale(identifier: "en_US")
+        formatter.dateFormat = isRu ? "d MMM HH:mm" : "MMM d, HH:mm"
+        let text = formatter.string(from: Date(timeIntervalSince1970: TimeInterval(timestamp)))
+        return isRu ? "отсчёт с \(text)" : "since \(text)"
+    }
+
     // Alerts
     public static var deleteAccountTitle: String { isRu ? "Удалить аккаунт?" : "Delete account?" }
     public static var removeAccountTitle: String { isRu ? "Удалить аккаунт из свитчера?" : "Remove account from switcher?" }
